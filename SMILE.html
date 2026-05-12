@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Smile Detector - 사진 업로드 판별</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Pretendard:wght@400;600;800&display=swap');
+
+        body {
+            font-family: 'Pretendard', sans-serif;
+            background-color: #f8f9fa;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+        }
+
+        .container {
+            background: white;
+            padding: 2.5rem;
+            border-radius: 30px;
+            box-shadow: 0 20px 40px rgba(0,0,0,0.05);
+            max-width: 450px;
+            width: 90%;
+            text-align: center;
+        }
+
+        h1 { font-weight: 800; color: #1877f2; margin-bottom: 0.5rem; }
+        .subtitle { color: #65676b; margin-bottom: 2rem; font-size: 0.95rem; }
+
+        /* 업로드 영역 디자인 */
+        .upload-area {
+            border: 2px dashed #dadde1;
+            border-radius: 20px;
+            padding: 40px 20px;
+            cursor: pointer;
+            transition: all 0.3s ease;
+            background: #f0f2f5;
+            position: relative;
+            margin-bottom: 1.5rem;
+        }
+
+        .upload-area:hover {
+            border-color: #1877f2;
+            background: #e7f3ff;
+        }
+
+        #image-preview {
+            width: 100%;
+            max-height: 300px;
+            border-radius: 15px;
+            display: none;
+            object-fit: contain;
+            margin-bottom: 10px;
+        }
+
+        .upload-icon { font-size: 40px; margin-bottom: 10px; display: block; }
+
+        input[type="file"] { display: none; }
+
+        /* 결과 표시 스타일 */
+        #result-container { margin-top: 2rem; display: none; }
+        
+        .result-item {
+            display: flex;
+            align-items: center;
+            background: #f7f8fa;
+            padding: 12px 18px;
+            border-radius: 15px;
+            margin-bottom: 10px;
+        }
+
+        .bar-bg {
+            flex-grow: 1;
+            height: 12px;
+            background: #e4e6eb;
+            margin: 0 15px;
+            border-radius: 6px;
+            overflow: hidden;
+        }
+
+        .bar-fill {
+            height: 100%;
+            width: 0%;
+            background: #1877f2;
+            transition: width 0.5s cubic-bezier(0.1, 0.7, 1.0, 0.1);
+        }
+
+        .class-name { font-weight: 600; min-width: 70px; text-align: left; }
+        .percent { font-weight: 700; color: #1877f2; min-width: 45px; }
+
+        #status-msg {
+            margin-top: 1.5rem;
+            font-weight: 700;
+            font-size: 1.1rem;
+            color: #1c1e21;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <h1>Smile AI</h1>
+    <p class="subtitle">미소 짓는 사진을 업로드해 보세요.<br>인공지능이 진짜 웃음을 판별합니다.</p>
+
+    <div class="upload-area" onclick="document.getElementById('file-input').click()">
+        <span class="upload-icon">📸</span>
+        <span id="upload-text">사진을 선택하거나 이곳에 끌어다 놓으세요</span>
+        <img id="image-preview" src="" alt="미리보기">
+    </div>
+    
+    <input type="file" id="file-input" accept="image/*" onchange="handleFileUpload(event)">
+
+    <div id="status-msg">모델을 준비하는 중...</div>
+
+    <div id="result-container">
+        <!-- 분석 결과 바가 여기에 생성됨 -->
+    </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/@tensorflow/tfjs@latest/dist/tf.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@teachablemachine/image@latest/dist/teachablemachine-image.min.js"></script>
+
+<script>
+    const URL = "https://teachablemachine.withgoogle.com/models/VkJeiZZtg/";
+    let model, resultContainer, maxPredictions;
+
+    // 모델 로드
+    async function loadModel() {
+        const modelURL = URL + "model.json";
+        const metadataURL = URL + "metadata.json";
+        model = await tmImage.load(modelURL, metadataURL);
+        maxPredictions = model.getTotalClasses();
+        
+        document.getElementById('status-msg').innerText = "사진을 업로드하면 분석이 시작됩니다.";
+        initResultElements();
+    }
+
+    // 결과 레이아웃 미리 생성
+    function initResultElements() {
+        resultContainer = document.getElementById("result-container");
+        for (let i = 0; i < maxPredictions; i++) {
+            const item = document.createElement("div");
+            item.className = "result-item";
+            item.innerHTML = `
+                <span class="class-name">-</span>
+                <div class="bar-bg"><div class="bar-fill"></div></div>
+                <span class="percent">0%</span>
+            `;
+            resultContainer.appendChild(item);
+        }
+    }
+
+    // 파일 업로드 처리
+    async function handleFileUpload(event) {
+        const file = event.target.files[0];
+        if (!file) return;
+
+        // 미리보기 표시
+        const reader = new FileReader();
+        reader.onload = function(e) {
+            const img = document.getElementById('image-preview');
+            img.src = e.target.result;
+            img.style.display = 'block';
+            document.getElementById('upload-text').style.display = 'none';
+            document.querySelector('.upload-icon').style.display = 'none';
+            
+            // 이미지 로드 후 분석 실행
+            img.onload = () => predict(img);
+        }
+        reader.readAsDataURL(file);
+    }
+
+    // 이미지 분석
+    async function predict(imageElement) {
+        document.getElementById('status-msg').innerText = "분석 중...";
+        const prediction = await model.predict(imageElement);
+        
+        resultContainer.style.display = 'block';
+        let highestProb = 0;
+        let bestClass = "";
+
+        for (let i = 0; i < maxPredictions; i++) {
+            const className = prediction[i].className;
+            const prob = (prediction[i].probability * 100).toFixed(0);
+            
+            const item = resultContainer.childNodes[i];
+            item.querySelector('.class-name').innerText = className;
+            item.querySelector('.bar-fill').style.width = prob + "%";
+            item.querySelector('.percent').innerText = prob + "%";
+
+            if(prediction[i].probability > highestProb) {
+                highestProb = prediction[i].probability;
+                bestClass = className;
+            }
+        }
+
+        updateMessage(bestClass, highestProb);
+    }
+
+    function updateMessage(cls, prob) {
+        const msgBox = document.getElementById('status-msg');
+        if (prob > 0.5) {
+            if (cls.includes("진짜") || cls.toLowerCase().includes("real")) {
+                msgBox.innerText = "이 웃음은 진짜군요! 눈가까지 웃고 있어요. 😊";
+                msgBox.style.color = "#28a745";
+            } else {
+                msgBox.innerText = "조금 가식적인 느낌이 들어요. 마음을 열어보세요! 😐";
+                msgBox.style.color = "#dc3545";
+            }
+        }
+    }
+
+    loadModel();
+</script>
+
+</body>
+</html>
